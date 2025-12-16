@@ -35,6 +35,17 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Import queue status extractor when available
+try:
+    from .dis_ql_status import QueueStatusExtractor, QueueStatusTimeSeriesPublisher, QueueStatusCSVWriter
+except ImportError:
+    try:
+        from dis_ql_status import QueueStatusExtractor, QueueStatusTimeSeriesPublisher, QueueStatusCSVWriter
+    except ImportError:
+        QueueStatusExtractor = None
+        QueueStatusTimeSeriesPublisher = None
+        QueueStatusCSVWriter = None
+
 class PrometheusMetricsExporter:
     """Exports IBM MQ statistics and accounting data in Prometheus format"""
     
@@ -49,8 +60,13 @@ class PrometheusMetricsExporter:
             "queue_dequeue_count": "Total number of messages dequeued from IBM MQ queue",
             "queue_input_handles": "Number of input handles open for IBM MQ queue",
             "queue_output_handles": "Number of output handles open for IBM MQ queue",
+            "queue_open_input_handles": "Number of open input handles on queue",
+            "queue_open_output_handles": "Number of open output handles on queue",
             "queue_has_readers": "Whether IBM MQ queue has active readers (1=yes, 0=no)",
             "queue_has_writers": "Whether IBM MQ queue has active writers (1=yes, 0=no)",
+            "queue_last_get_timestamp": "Unix timestamp of last GET operation on queue",
+            "queue_last_put_timestamp": "Unix timestamp of last PUT operation on queue",
+            "queue_status_info": "Queue status information with application and connection details",
             
             # MQI Operation Metrics
             "mqi_opens_total": "Total number of MQI OPEN operations",
@@ -79,9 +95,14 @@ class PrometheusMetricsExporter:
             "queue_enqueue_count": "gauge", 
             "queue_dequeue_count": "gauge",
             "queue_input_handles": "gauge",
-            "queue_output_handles": "gauge", 
+            "queue_output_handles": "gauge",
+            "queue_open_input_handles": "gauge",
+            "queue_open_output_handles": "gauge",
             "queue_has_readers": "gauge",
             "queue_has_writers": "gauge",
+            "queue_last_get_timestamp": "gauge",
+            "queue_last_put_timestamp": "gauge",
+            "queue_status_info": "gauge",
             "mqi_opens_total": "gauge",
             "mqi_closes_total": "gauge",
             "mqi_puts_total": "gauge", 
@@ -346,6 +367,9 @@ class PrometheusMetricsExporter:
         
         processed_count = 0
         
+        # Check if we have queue status data (parsed from MQCMD_INQUIRE_Q_STATUS responses)
+        self._process_queue_status_data(statistics_data, queue_manager)
+        
         for msg in statistics_data:
             try:
                 # Process statistics message data
@@ -357,6 +381,145 @@ class PrometheusMetricsExporter:
                 continue
                 
         logger.info(f"Processed {processed_count} statistics messages")
+        
+    def _process_queue_status_data(self, queue_status_data: List, queue_manager: str):
+        """
+        Process queue status data from MQCMD_INQUIRE_Q_STATUS responses
+        
+        Extracts metrics for:
+        - Queue depths (current, open handles)
+        - Last GET/PUT timestamps
+        - Application and user information
+        - Channel and connection details
+        
+        Args:
+            queue_status_data: List of queue status records
+            queue_manager: Queue manager name for labeling
+        """
+        if not queue_status_data or not QueueStatusTimeSeriesPublisher:
+            return
+        
+        try:
+            # Process each queue status record
+            for queue_status in queue_status_data:
+                if not isinstance(queue_status, dict):
+                    continue
+                
+                # Extract common queue status metrics
+                queue_name = queue_status.get('queue_name', 'unknown')
+                timestamp = queue_status.get('timestamp', '')
+                
+                # Current queue depth
+                if 'current_q_depth' in queue_status:
+                    self._add_metric("queue_depth_current", queue_status['current_q_depth'], {
+                        "queue": queue_name,
+                        "queue_manager": queue_manager
+                    })
+                
+                # Open handles for input/output
+                if 'open_input_count' in queue_status:
+                    self._add_metric("queue_open_input_handles", queue_status['open_input_count'], {
+                        "queue": queue_name,
+                        "queue_manager": queue_manager
+                    })
+                
+                if 'open_output_count' in queue_status:
+                    self._add_metric("queue_open_output_handles", queue_status['open_output_count'], {
+                        "queue": queue_name,
+                        "queue_manager": queue_manager
+                    })
+                
+                # Build labels with application/user/connection info
+                info_labels = {
+                    "queue": queue_name,
+                    "queue_manager": queue_manager
+                }
+                
+                # Add application tag if present
+                if queue_status.get('application_tag'):
+                    info_labels['application'] = queue_status['application_tag']
+                
+                # Add user if present
+                if queue_status.get('user_identifier'):
+                    info_labels['user'] = queue_status['user_identifier']
+                
+                # Add channel if present
+                if queue_status.get('channel_name'):
+                    info_labels['channel'] = queue_status['channel_name']
+                
+                # Add connection if present
+                if queue_status.get('connection_name'):
+                    info_labels['connection'] = queue_status['connection_name']
+                
+                # If we have any application/user/connection info, add status info metric
+                if len(info_labels) > 2:  # More than just queue and queue_manager
+                    self._add_metric("queue_status_info", 1, info_labels)
+                
+                # Process timestamps
+                last_get_timestamp = self._combine_date_time(
+                    queue_status.get('last_get_date'),
+                    queue_status.get('last_get_time')
+                )
+                if last_get_timestamp:
+                    self._add_metric("queue_last_get_timestamp", last_get_timestamp, {
+                        "queue": queue_name,
+                        "queue_manager": queue_manager
+                    })
+                
+                last_put_timestamp = self._combine_date_time(
+                    queue_status.get('last_put_date'),
+                    queue_status.get('last_put_time')
+                )
+                if last_put_timestamp:
+                    self._add_metric("queue_last_put_timestamp", last_put_timestamp, {
+                        "queue": queue_name,
+                        "queue_manager": queue_manager
+                    })
+            
+            logger.info(f"Processed {len(queue_status_data)} queue status records")
+            
+        except Exception as e:
+            logger.error(f"Error processing queue status data: {e}")
+    
+    def _combine_date_time(self, date_str, time_str):
+        """
+        Combine date and time strings into Unix timestamp
+        
+        Args:
+            date_str: Date in YYYYMMDD format
+            time_str: Time in HHMMSSTH format (T=tenths)
+            
+        Returns:
+            Unix timestamp in seconds, or None if unable to parse
+        """
+        try:
+            if not date_str or not time_str:
+                return None
+            
+            date_str = str(date_str).strip()
+            time_str = str(time_str).strip()
+            
+            # Parse YYYYMMDD
+            if len(date_str) != 8 or not date_str.isdigit():
+                return None
+            
+            year = int(date_str[0:4])
+            month = int(date_str[4:6])
+            day = int(date_str[6:8])
+            
+            # Parse HHMMSSTH format
+            if len(time_str) < 6:
+                return None
+            
+            hour = int(time_str[0:2])
+            minute = int(time_str[2:4])
+            second = int(time_str[4:6])
+            
+            dt = datetime(year, month, day, hour, minute, second)
+            return int(dt.timestamp())
+            
+        except (ValueError, IndexError, TypeError):
+            return None
         
     def _add_collection_metadata(self, collection_info: Dict):
         """Add collection process metadata"""
@@ -462,6 +625,48 @@ class PrometheusMetricsExporter:
             with open(json_file, 'w') as f:
                 json.dump(self.export_json_format(), f, indent=2)
             logger.info(f"JSON metrics saved to {json_file}")
+    
+    def process_queue_status_data(self, queue_status_list: List[Dict[str, Any]], 
+                                  queue_manager: str = "unknown", 
+                                  csv_output: str = None) -> int:
+        """
+        Process queue status data and optionally export to CSV
+        
+        This method can be called directly to process queue status information
+        from MQCMD_INQUIRE_Q_STATUS PCF responses.
+        
+        Args:
+            queue_status_list: List of queue status dictionaries with keys:
+                - queue_name: Name of the queue
+                - current_q_depth: Current queue depth
+                - open_input_count: Open input handles
+                - open_output_count: Open output handles
+                - last_get_date: Date of last GET (YYYYMMDD format)
+                - last_get_time: Time of last GET (HHMMSSTH format)
+                - last_put_date: Date of last PUT (YYYYMMDD format)
+                - last_put_time: Time of last PUT (HHMMSSTH format)
+                - application_tag: Application tag
+                - user_identifier: User identifier
+                - channel_name: Channel name
+                - connection_name: Connection name
+            queue_manager: Queue manager name for labeling metrics
+            csv_output: Optional path to write CSV file
+            
+        Returns:
+            Number of records processed
+        """
+        # Process queue status data through the internal handler
+        self._process_queue_status_data(queue_status_list, queue_manager)
+        
+        # Optionally write to CSV
+        if csv_output and QueueStatusCSVWriter:
+            try:
+                csv_writer = QueueStatusCSVWriter(csv_output, logger)
+                csv_writer.write_multiple_queue_status(queue_status_list)
+            except Exception as e:
+                logger.error(f"Error writing CSV: {e}")
+        
+        return len(queue_status_list)
 
 def create_prometheus_metrics(mq_data: Dict[str, Any]) -> str:
     """

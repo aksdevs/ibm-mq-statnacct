@@ -1,381 +1,526 @@
-# IBM MQ Statistics and Accounting Reader
+# IBM MQ Monitoring & Metrics Exporter
 
-A high-performance Python application that reads IBM MQ statistics and accounting data, extracts application tags and client IPs, and exports metrics in Prometheus format for monitoring and observability.
+A production-ready Python application for monitoring IBM MQ environments. Reads statistics, accounting data, and queue status information, exporting metrics in Prometheus format for comprehensive observability.
 
-**🎯 Perfect compatibility** with the Go reference implementation: https://github.com/skatul/ibmmq-go-stat-otel
+## Table of Contents
 
-**✅ Production Ready** - Successfully extracts real application names (python.exe, OrderService.exe) and client IP addresses (127.0.0.1, 192.168.1.45) from IBM MQ accounting data.
+- [Overview](#overview)
+- [How It Works](#how-it-works)
+- [Key Features](#key-features)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Usage Guide](#usage-guide)
+- [Extending the Application](#extending-the-application)
+- [Project Structure](#project-structure)
+- [Testing](#testing)
+- [License](#license)
 
-## ✨ Key Features
+## Overview
 
-### 🔍 **Application Discovery**
-- **Application Tags**: Extracts real application names (python.exe, OrderService.exe, etc.) from PCF accounting data
-- **Client IP Detection**: Identifies client IP addresses from connection strings (127.0.0.1, 192.168.1.45, etc.)
-- **Reader/Writer Classification**: Binary indicators (1=yes, 0=no) for queue activity detection
+This tool provides comprehensive IBM MQ monitoring capabilities including:
+- Statistics and accounting message processing
+- Real-time queue status monitoring
+- Application and connection tracking
+- Multi-format metric export (Prometheus, JSON, CSV)
 
-### 📈 **Prometheus Integration**
-- **Native Prometheus Format**: Produces identical output to Go reference implementation
-- **Application-Specific Metrics**: Labels with application names and client IPs
-- **Operation Counters**: PUT/GET operation counts per application
-- **Queue Depth Monitoring**: Real-time queue depth and high water marks
-- **Channel Activity**: Network connection tracking with IP addresses
+## How It Works
 
-### 🛠️ **Robust Data Processing**
-- **Enhanced PCF Parser**: Advanced PCF message parsing with corruption handling
-- **Statistics Collection**: Reads from `SYSTEM.ADMIN.STATISTICS.QUEUE` and `SYSTEM.ADMIN.ACCOUNTING.QUEUE`
-- **Continuous Monitoring**: Configurable interval-based data collection
-- **Multiple Output Formats**: JSON (detailed), Prometheus (metrics), InfluxDB, Elasticsearch
+### Architecture Overview
+
+The application follows a modular pipeline architecture:
+
+```
+IBM MQ Queues → PCF Parser → Data Extractor → Metrics Exporter → Output
+```
+
+#### 1. Data Collection Layer
+
+**Statistics and Accounting Messages**
+- Connects to IBM MQ using pymqi library
+- Reads PCF (Programmable Command Format) messages from:
+  - `SYSTEM.ADMIN.STATISTICS.QUEUE`
+  - `SYSTEM.ADMIN.ACCOUNTING.QUEUE`
+- Parses binary PCF message format into structured data
+
+**Queue Status Queries**
+- Executes `MQCMD_INQUIRE_Q_STATUS` PCF commands
+- Queries both general queue status (depth, handles) and handle-level information (application, user)
+- Retrieves 12 queue status parameters including timestamps
+
+#### 2. Data Processing Layer
+
+**PCF Parser (`pcf_parser.py`)**
+- Parses PCF message headers and parameters
+- Extracts queue operations (PUT/GET counts)
+- Identifies connection information
+- Handles message corruption detection
+
+**Queue Status Extractor (`dis_ql_status.py`)**
+- Extracts queue status attributes from PCF responses
+- Normalizes data types (bytes to strings, integers)
+- Combines date/time fields into Unix timestamps
+- Produces structured dictionaries with queue metrics
+
+#### 3. Metrics Generation Layer
+
+**Prometheus Exporter (`prometheus_exporter.py`)**
+- Aggregates metrics from multiple sources
+- Generates Prometheus exposition format
+- Creates metric labels (queue, application, user, channel)
+- Produces time-series compatible output
+
+**CSV Writer (`dis_ql_status.py`)**
+- Writes queue status data to CSV files
+- Includes timestamps, queue names, and all status attributes
+- Supports append mode for continuous monitoring
+
+#### 4. Data Flow Example
+
+```
+1. Application starts and connects to queue manager
+2. Reads statistics message from SYSTEM.ADMIN.STATISTICS.QUEUE
+3. PCF Parser converts binary message to structured data
+4. Extractor identifies queue operations and applications
+5. Prometheus Exporter generates metrics with labels
+6. Output written in Prometheus format:
+   ibmmq_queue_depth_current{queue="APP.QUEUE",queue_manager="QM1"} 42
+```
+
+## Key Features
+
+### Monitoring Capabilities
+- **Queue Status Monitoring**: Real-time queue depth, open handles, last PUT/GET timestamps
+- **Statistics Collection**: MQ statistics from SYSTEM.ADMIN.STATISTICS.QUEUE
+- **Accounting Data**: Application and connection tracking from SYSTEM.ADMIN.ACCOUNTING.QUEUE
+- **Application Discovery**: Extracts application names and user identifiers
+- **Connection Tracking**: Identifies channels, connections, and client information
+
+### Export Formats
+- **Prometheus**: Native Prometheus exposition format for metrics scraping
+- **JSON**: Structured data for further processing
+- **CSV**: Queue status data in comma-separated format
+- **Time Series**: Compatible with various time-series databases
+
+### Architecture
+- **Modular Design**: Separate modules for parsing, extraction, and export
+- **Extensible**: Easy to add new metric types or export formats
+- **Generic Implementation**: Reusable components not tied to specific use cases
+- **Production Ready**: Comprehensive error handling and logging
 
 ## Prerequisites
 
 - IBM MQ Client libraries installed
 - Python 3.7 or higher
-- Access to IBM MQ Queue Manager (MQQM1 in this configuration)
+- Access to IBM MQ Queue Manager
 - Appropriate permissions to read statistics and accounting queues
+- Network connectivity to MQ queue manager
+
+## Installation
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/ibm-mq-statnacct.git
+cd ibm-mq-statnacct
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Verify installation
+python -c "import pymqi; print('pymqi installed successfully')"
+```
+
+## Configuration
+
+Edit `src/config.py` to configure your IBM MQ connection:
+
+```python
+MQ_CONFIG = {
+    'queue_manager': 'MQQM1',           # Queue manager name
+    'channel': 'APP1.SVRCONN',          # Server connection channel
+    'host': 'localhost',                # Queue manager host
+    'port': '5200',                     # Listener port
+    'user': 'mquser',                   # Optional: MQ user
+    'password': 'password'              # Optional: MQ password
+}
+
+QUEUE_CONFIG = {
+    'statistics_queue': 'SYSTEM.ADMIN.STATISTICS.QUEUE',
+    'accounting_queue': 'SYSTEM.ADMIN.ACCOUNTING.QUEUE'
+}
+```
+
+## Usage Guide
+
+### Basic Usage
+
+#### 1. Statistics and Accounting Collection
+
+```bash
+# Generate Prometheus metrics
+python main.py --format prometheus
+
+# Save to file
+python main.py --format prometheus --output-file metrics.txt
+
+# JSON format
+python main.py --format json
+
+# Continuous monitoring (every 30 seconds)
+python main.py --continuous --interval 30 --format prometheus
+```
+
+#### 2. Queue Status Monitoring
+
+Run the example script to monitor all local queues:
+
+```bash
+python examples_queue_status.py
+```
+
+This will:
+1. Connect to the queue manager
+2. Discover all local queues
+3. Retrieve status for each queue
+4. Export metrics to `queue_status_metrics.txt`
+5. Save data to `queue_status_data.csv`
+
+#### 3. Programmatic Usage
+
+```python
+from src.dis_ql_status import (
+    QueueStatusExtractor,
+    QueueStatusTimeSeriesPublisher,
+    QueueStatusCSVWriter
+)
+
+# Initialize components
+extractor = QueueStatusExtractor()
+publisher = QueueStatusTimeSeriesPublisher()
+csv_writer = QueueStatusCSVWriter()
+
+# Extract queue status from PCF messages
+queue_data = extractor.extract_queue_status(pcf_message)
+
+# Publish to time series format
+metrics = publisher.publish_queue_status(queue_data, queue_manager='MQQM1')
+
+# Write to CSV
+csv_writer.write_queue_status('output.csv', queue_data)
+```
+
+### Advanced Usage
+
+#### Custom Metric Collection
+
+```python
+from src.prometheus_exporter import PrometheusMetricsExporter
+
+exporter = PrometheusMetricsExporter()
+
+# Add custom metrics
+exporter._add_metric('custom_metric_name', 100, {
+    'label1': 'value1',
+    'label2': 'value2'
+})
+
+# Export to Prometheus format
+output = exporter.export_prometheus_format()
+```
+
+#### Queue Status with Filtering
+
+```python
+import pymqi
+from src.dis_ql_status import extract_and_publish_queue_status
+
+# Connect to queue manager
+qmgr = pymqi.QueueManager(None)
+qmgr.connect_with_options(b'MQQM1', cd)
+
+# Query specific queue pattern
+pcf = pymqi.PCFExecute(qmgr)
+responses = pcf.MQCMD_INQUIRE_Q_STATUS({
+    pymqi.CMQC.MQCA_Q_NAME: b'APP.*',  # Only APP.* queues
+    pymqi.CMQCFC.MQIACF_Q_STATUS_TYPE: pymqi.CMQCFC.MQIACF_Q_STATUS
+})
+
+# Process and export
+data, metrics = extract_and_publish_queue_status(
+    responses,
+    queue_manager='MQQM1',
+    csv_output='app_queues.csv'
+)
+```
+
+## Extending the Application
+
+### Adding New Metric Types
+
+#### Step 1: Define the Metric
+
+Edit `src/prometheus_exporter.py` to add metric definition:
+
+```python
+self.help_text = {
+    # Existing metrics...
+    "your_new_metric": "Description of your metric",
+}
+
+self.metric_types = {
+    # Existing metrics...
+    "your_new_metric": "gauge",  # or "counter"
+}
+```
+
+#### Step 2: Extract the Data
+
+In the appropriate processor method, extract your metric:
+
+```python
+def _process_your_data(self, data, queue_manager):
+    for item in data:
+        metric_value = item.get('your_field')
+        self._add_metric("your_new_metric", metric_value, {
+            "queue": item['queue_name'],
+            "queue_manager": queue_manager
+        })
+```
+
+#### Step 3: Call the Processor
+
+In `process_mq_data()` or `process_queue_status_data()`:
+
+```python
+self._process_your_data(data, queue_manager)
+```
+
+### Adding New Export Formats
+
+#### Create a New Exporter Class
+
+```python
+# src/influxdb_exporter.py
+class InfluxDBExporter:
+    def __init__(self):
+        self.metrics = {}
+    
+    def export_influxdb_format(self, data, measurement='ibmmq'):
+        """Convert metrics to InfluxDB line protocol"""
+        lines = []
+        for item in data:
+            tags = f"queue={item['queue_name']},qmgr={item['queue_manager']}"
+            fields = f"depth={item['current_q_depth']}"
+            timestamp = int(item['timestamp'].timestamp() * 1e9)
+            lines.append(f"{measurement},{tags} {fields} {timestamp}")
+        return '\n'.join(lines)
+```
+
+#### Integrate into Main
+
+```python
+# main.py
+if args.format == 'influxdb':
+    from src.influxdb_exporter import InfluxDBExporter
+    exporter = InfluxDBExporter()
+    output = exporter.export_influxdb_format(data)
+```
+
+### Adding New PCF Parameters
+
+#### Step 1: Add Constants
+
+Edit `src/mq_constants.py`:
+
+```python
+# Your new parameter ID
+MQIA_YOUR_PARAMETER = 9999
+
+# Add to parameter name mapping
+PARAMETER_NAMES = {
+    # Existing mappings...
+    9999: 'MQIA_YOUR_PARAMETER',
+}
+```
+
+#### Step 2: Update Extractor
+
+Edit `src/dis_ql_status.py` to extract the new parameter:
+
+```python
+def extract_queue_status(self, pcf_message):
+    # Existing extractions...
+    
+    # Add your new parameter
+    queue_status['your_parameter'] = self._normalize_value(
+        self._find_parameter(pcf_message, 'MQIA_YOUR_PARAMETER')
+    )
+    
+    return queue_status
+```
+
+#### Step 3: Update CSV Writer
+
+Add the new field to CSV output:
+
+```python
+QUEUE_STATUS_FIELDS = [
+    # Existing fields...
+    'your_parameter',
+]
+```
+
+### Creating Custom Analyzers
+
+```python
+# src/custom_analyzer.py
+class QueueHealthAnalyzer:
+    def __init__(self, threshold_depth=1000):
+        self.threshold_depth = threshold_depth
+    
+    def analyze_queue_health(self, queue_data):
+        """Analyze queue health and generate alerts"""
+        alerts = []
+        
+        for queue in queue_data:
+            if queue['current_q_depth'] > self.threshold_depth:
+                alerts.append({
+                    'queue': queue['queue_name'],
+                    'severity': 'warning',
+                    'message': f"Queue depth {queue['current_q_depth']} exceeds threshold"
+                })
+        
+        return alerts
+
+# Usage
+analyzer = QueueHealthAnalyzer(threshold_depth=500)
+alerts = analyzer.analyze_queue_health(extracted_data)
+```
 
 ## Project Structure
 
 ```
 ibm-mq-statnacct/
-├── src/                          # Source code
-│   ├── mq_stats_reader.py       # Main MQ statistics reader
-│   ├── pcf_parser.py            # Enhanced PCF message parser
-│   ├── mq_constants.py          # IBM MQ 9.4.x compliant constants
-│   ├── config.py                # Configuration module
-│   └── __init__.py              # Package marker
-├── tests/                       # Comprehensive test suite (pytest)
-│   ├── test_config.py           # Configuration tests
-│   ├── test_pcf_parser.py       # PCF parser tests
-│   ├── test_mq_stats_reader.py  # MQ reader tests
-│   ├── test_comprehensive.py    # End-to-end test scenarios
-│   └── conftest.py              # Test fixtures
-├── scripts/                     # Utility scripts
-│   ├── run_mq_reader.bat        # Windows runner
-│   └── run_mq_reader.ps1        # PowerShell runner
-├── examples/                    # Example and testing scripts
-│   └── test_connection.py       # Connection testing
-├── sample-outputs/              # Example JSON outputs
-├── main.py                      # Main CLI entry point
-├── requirements.txt             # Python dependencies
-└── README.md                    # This file
+├── src/                              # Core source modules
+│   ├── mq_stats_reader.py           # Statistics/accounting reader
+│   ├── dis_ql_status.py             # Queue status extraction
+│   ├── pcf_parser.py                # PCF message parser
+│   ├── prometheus_exporter.py       # Prometheus metrics generator
+│   ├── enhanced_pcf_extractor.py    # Enhanced PCF extraction
+│   ├── mq_constants.py              # IBM MQ constants
+│   ├── config.py                    # Configuration
+│   └── __init__.py
+├── tests/                            # Test suite (pytest)
+│   ├── test_queue_status.py         # Queue status tests (37 tests)
+│   ├── test_prometheus_queue_status.py  # Prometheus export tests (16 tests)
+│   ├── test_pcf_parser.py           # PCF parser tests (21 tests)
+│   ├── test_core_functionality.py   # Core functionality tests (20 tests)
+│   ├── test_prometheus_integration.py   # Integration tests (9 tests)
+│   ├── test_config.py               # Configuration tests (11 tests)
+│   └── conftest.py                  # Test fixtures
+├── examples_queue_status.py          # Example: Queue status monitoring
+├── main.py                           # CLI entry point
+├── requirements.txt                  # Dependencies
+├── pytest.ini                        # Pytest configuration
+├── QUEUE_STATISTICS_INFO.md          # Queue statistics documentation
+└── README.md                         # This file
 ```
 
-## 🚀 Quick Start
+### Module Descriptions
 
-### Basic Usage
-```bash
-# Generate Prometheus metrics (recommended)
-python main.py --format prometheus --metrics-only
+**mq_stats_reader.py**: Connects to IBM MQ, reads statistics and accounting messages, orchestrates data collection.
 
-# Save Prometheus metrics to file
-python main.py --format prometheus --output-file metrics.txt
+**dis_ql_status.py**: Extracts queue status information from PCF responses. Contains QueueStatusExtractor, QueueStatusTimeSeriesPublisher, and QueueStatusCSVWriter classes.
 
-# JSON output (detailed data)
-python main.py
+**pcf_parser.py**: Parses PCF (Programmable Command Format) binary messages. Handles message headers, parameters, and data extraction.
 
-# Continuous monitoring
-python main.py --continuous --interval 30s --format prometheus
-```
+**prometheus_exporter.py**: Generates Prometheus exposition format metrics. Aggregates data from multiple sources and produces labeled time-series metrics.
 
-### 📊 Prometheus Output Example
-```prometheus
-# Reader/Writer Detection with Application Tags and Client IPs
-ibmmq_queue_has_readers{application="python.exe",client_ip="127.0.0.1",queue="SYSTEM.DEFAULT.LOCAL.QUEUE",queue_manager="MQQM1"} 1
-ibmmq_queue_has_writers{application="python.exe",client_ip="127.0.0.1",queue="SYSTEM.DEFAULT.LOCAL.QUEUE",queue_manager="MQQM1"} 1
+**mq_constants.py**: IBM MQ constant definitions. Maps parameter IDs to names for PCF message parsing.
 
-# Operation Counters per Application
-ibmmq_mqi_puts_total{application="python.exe",client_ip="127.0.0.1",queue_manager="MQQM1"} 3
-ibmmq_mqi_gets_total{application="python.exe",client_ip="127.0.0.1",queue_manager="MQQM1"} 2
-
-# Queue Depth and Activity
-ibmmq_queue_depth_current{queue="SYSTEM.DEFAULT.LOCAL.QUEUE",queue_manager="MQQM1"} 0
-ibmmq_channel_messages_total{channel_name="APP1.SVRCONN",connection_name="127.0.0.1(1414)",queue_manager="MQQM1"} 15
-```
-
-## 🎯 Production Examples
-
-In production environments, you'll see real application detection:
-
-### Enterprise Applications
-```prometheus
-# Order Processing System
-ibmmq_queue_has_writers{application="OrderService.exe",client_ip="192.168.1.45",queue="ORDER.REQUEST",queue_manager="PROD_QM"} 1
-ibmmq_queue_has_readers{application="OrderProcessor.exe",client_ip="192.168.1.50",queue="ORDER.REQUEST",queue_manager="PROD_QM"} 1
-
-# Payment Processing
-ibmmq_mqi_puts_total{application="PaymentGateway.jar",client_ip="10.0.2.10",queue_manager="PROD_QM"} 892
-ibmmq_mqi_gets_total{application="BillingService.jar",client_ip="10.0.2.15",queue_manager="PROD_QM"} 888
-
-# Multi-tier Architecture
-ibmmq_channel_messages_total{channel_name="PROD.SVRCONN",connection_name="192.168.1.45(52341)",queue_manager="PROD_QM"} 1247
-```
-
-## 🎉 Recent Achievements (November 2025)
-
-### ✅ Application Tag & Client IP Extraction
-- **Real Application Names**: Successfully extracts python.exe, OrderService.exe, etc. from PCF accounting data
-- **Client IP Discovery**: Identifies source IP addresses (127.0.0.1, 192.168.1.45) from connection strings
-- **Production Ready**: Tested with live IBM MQ environments and multiple application types
-
-### ✅ Prometheus Format Compatibility
-- **Perfect Go Compatibility**: Produces identical output to https://github.com/skatul/ibmmq-go-stat-otel
-- **Grafana Integration**: Drop-in replacement for existing Go-based monitoring setups
-- **Label Consistency**: application=, client_ip=, queue_manager= labels match reference implementation
-
-### ✅ Enhanced Data Processing
-- **Robust PCF Parsing**: Handles corrupted PCF messages gracefully without crashes
-- **Real-time Extraction**: Captures fresh accounting data immediately after MQ operations
-- **Multiple Applications**: Supports simultaneous monitoring of multiple client applications
-
-## Installation
-
-1. Clone or download this repository
-2. Install Python dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-## Configuration
-
-Edit `config.py` to match your IBM MQ environment:
-
-```python
-MQ_CONFIG = {
-    "queue_manager": "MQQM1",           # Your queue manager name
-    "channel": "APP1.SVRCONN",          # Server connection channel
-    "connection_name": "localhost(1414)", # MQ host and port
-    "user": "",                         # Username if authentication required
-    "password": ""                      # Password if authentication required
-}
-```
-
-## Usage
-
-### Basic Usage
-
-Run the main program using the CLI entry point:
-
-```powershell
-# Basic usage with default settings
-python main.py
-
-# Specify output file
-python main.py --output-file my_stats.json
-
-# Reset statistics after reading
-python main.py --reset-stats
-
-# Enable verbose logging
-python main.py --verbose
-
-# Format for specific time series database
-python main.py --format influxdb
-```
-
-### Continuous Monitoring
-
-Run continuous monitoring for regular data collection:
-
-```powershell
-# Run continuously with 60-second intervals
-python main.py --continuous
-
-# Custom interval and limited cycles
-python main.py --continuous --interval 30 --max-cycles 10
-```
-
-Or run directly from source:
-
-```powershell
-python src/mq_stats_reader.py
-```
-
-Or use the provided scripts:
-
-```powershell
-# PowerShell script
-.\scripts\run_mq_reader.ps1
-
-# Batch file
-.\scripts\run_mq_reader.bat
-```
-
-This will:
-1. Connect to the specified queue manager
-2. Read all messages from statistics and accounting queues
-3. Parse and analyze the data
-4. Output results to console and save to a timestamped JSON file
-5. Optionally reset statistics (configurable)
-
-### Configuration Options
-
-In `config.py`, you can configure:
-
-- **Connection Parameters**: Queue manager, channel, host, credentials
-- **Statistics Collection**: Enable/disable different types of statistics
-- **Reset Behavior**: Whether to reset statistics after reading
-- **Output Format**: JSON formatting options
-
-### Sample Output
-
-The program outputs structured JSON data like this:
-
-```json
-{
-  "collection_info": {
-    "timestamp": "2025-11-08T10:30:00.000Z",
-    "queue_manager": "MQQM1",
-    "channel": "APP1.SVRCONN",
-    "statistics_count": 5,
-    "accounting_count": 3
-  },
-  "statistics_data": [
-    {
-      "message_type": "statistics",
-      "timestamp": "2025-11-08T10:30:00.000Z",
-      "queue_operations": {
-        "queue_name": "MY.APPLICATION.QUEUE",
-        "get_count": 150,
-        "put_count": 200,
-        "has_readers": true,
-        "has_writers": true
-      }
-    }
-  ],
-  "accounting_data": [
-    {
-      "message_type": "accounting",
-      "connection_info": {
-        "channel_name": "APP1.SVRCONN",
-        "has_readers": true,
-        "has_writers": true
-      },
-      "operations": {
-        "get_count": 150,
-        "put_count": 200,
-        "browse_count": 10
-      }
-    }
-  ],
-  "summary": {
-    "total_messages": 8,
-    "readers_identified": 2,
-    "writers_identified": 3,
-    "queue_operations": {
-      "total_gets": 150,
-      "total_puts": 200,
-      "total_browses": 10
-    }
-  }
-}
-```
+**config.py**: Configuration management. Defines connection parameters, queue names, and application settings.
 
 ## Testing
 
 ### Running Tests
 
-Run the comprehensive test suite using pytest:
-
-```powershell
+```bash
 # Run all tests
-python -m pytest
+pytest tests/
+
+# Run specific test file
+pytest tests/test_queue_status.py
 
 # Run with coverage
-python -m pytest --cov=src --cov-report=html
+pytest tests/ --cov=src --cov-report=html
 
-# Run specific test modules
-python -m pytest tests/test_pcf_parser.py -v
-python -m pytest tests/test_comprehensive.py -v
+# Run with verbose output
+pytest tests/ -v
+
+# Run only tests matching pattern
+pytest tests/ -k "queue_status"
 ```
 
-**Test Suite Status**: 95.7% success rate with comprehensive coverage
-- Core functionality: 100% working
-- PCF parser tests: All major scenarios covered
-- End-to-end integration: Fully validated
-- Configuration tests: Complete coverage
+### Test Coverage
 
-### Test Connection
+- **Queue Status Tests**: 37 tests covering extraction, publishing, and CSV writing
+- **Prometheus Tests**: 16 tests for metrics generation and export
+- **PCF Parser Tests**: 21 tests for message parsing and parameter extraction
+- **Integration Tests**: 9 tests for end-to-end workflows
+- **Total**: 105 tests passing, 4 skipped
 
-```powershell
-python examples/test_connection.py
-```
+### Writing New Tests
 
-## Time Series Database Integration
+```python
+# tests/test_your_feature.py
+import pytest
+from src.your_module import YourClass
 
-The JSON output is designed for easy integration with time series databases:
+def test_your_feature():
+    """Test your new feature"""
+    obj = YourClass()
+    result = obj.your_method()
+    assert result == expected_value
 
-- **InfluxDB**: Direct insertion using timestamp fields
-- **Prometheus**: Metrics conversion examples provided
-- **Elasticsearch**: Time-based document indexing
-- **TimescaleDB**: Compatible timestamp format
-
-## Files Description
-
-- **`src/mq_stats_reader.py`**: Main program with MQ connection and data collection logic
-- **`src/pcf_parser.py`**: Enhanced PCF message parser with corruption handling and validation
-- **`src/mq_constants.py`**: IBM MQ 9.4.x compliant constants (200+ PCF constants)
-- **`src/config.py`**: Configuration file with MQ connection parameters and settings
-- **`main.py`**: CLI entry point with comprehensive command-line options
-- **`requirements.txt`**: Python package dependencies
-- **`README.md`**: This documentation file
-
-### Key Modules
-
-**Enhanced PCF Parser (`pcf_parser.py`)**:
-- Robust binary PCF message parsing with error recovery
-- Detection and filtering of corrupted parameter data
-- Support for multiple parameter types (integer, string, byte string, lists)
-- Backwards compatibility with dictionary input for testing
-
-**IBM MQ Constants (`mq_constants.py`)**:
-- Complete set of IBM MQ 9.4.x PCF constants
-- Message type identification functions
-- Parameter name lookup utilities
-- Channel and connection type mappings
-
-## Logging
-
-The program creates detailed logs in:
-- **Console**: Real-time progress and status
-- **File**: `mq_stats_reader.log` with detailed debug information
-
-## Error Handling
-
-The program handles common issues:
-- MQ connection failures
-- Queue access permissions
-- Message parsing errors
-- Network connectivity issues
-- Invalid message formats
-
-## Security Considerations
-
-- Store credentials securely (consider environment variables)
-- Use appropriate MQ user permissions
-- Secure log files containing sensitive information
-- Consider encryption for data in transit
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Connection Failed**: Verify queue manager name, channel, and network connectivity
-2. **Permission Denied**: Ensure user has access to statistics and accounting queues  
-3. **No Messages**: Statistics/accounting may not be enabled on the queue manager
-
-### Enable Statistics Collection
-
-```
-runmqsc QMGR_NAME
-ALTER QMGR STATQ(ON) STATCHL(ON) STATACLS(ON)
-ALTER QMGR ACCTQ(ON) ACCTCONO(ENABLED) ACCTMQI(ON)
-END
+def test_edge_case():
+    """Test edge case"""
+    obj = YourClass()
+    with pytest.raises(ValueError):
+        obj.your_method(invalid_input)
 ```
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT License
+
+Copyright (c) 2025 Atul Kumar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit issues, feature requests, or pull requests.
+Contributions are welcome! Please feel free to submit a Pull Request.
+
+## Support
+
+For issues, questions, or contributions, please open an issue on GitHub.
+
+## Author
+
+Atul Kumar - December 2025

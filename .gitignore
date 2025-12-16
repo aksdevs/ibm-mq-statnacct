@@ -77,6 +77,14 @@ mq_stats_*.json
 # Temporary files
 *.tmp
 *.temp
+test_output.txt
+check_*.py
+validate_*.py
+
+# Generated queue status output files
+queue_status_data.csv
+queue_status_metrics.txt
+TEST_RESULTS.md
 
 # Configuration files with sensitive data
 config_local.py
