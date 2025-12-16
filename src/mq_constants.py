@@ -84,6 +84,17 @@ MQIAMO_BROWSES = 21             # Browse operations
 MQCACF_COMMAND_TIME = 3603      # Command time
 MQIACF_SEQUENCE_NUMBER = 1001   # Sequence number
 
+# Queue Status Parameters (MQCACF_*, MQCACH_*, MQIA_*)
+# Based on IBM MQ 9.4.x MQCMD_INQUIRE_Q_STATUS documentation
+MQCACF_LAST_GET_DATE = 3618      # Date of last GET from queue
+MQCACF_LAST_GET_TIME = 3619      # Time of last GET from queue
+MQCACF_LAST_PUT_DATE = 3616      # Date of last PUT to queue
+MQCACF_LAST_PUT_TIME = 3617      # Time of last PUT to queue
+MQCACF_APPL_TAG = 3011           # Application tag
+MQCACF_USER_IDENTIFIER = 3002    # User identifier
+MQCACH_CONNECTION_NAME = 3502    # Connection name (handle-level)
+MQCACH_CHANNEL_NAME = 3501       # Channel name (handle-level)
+
 # Parameter ID to Name Mapping - corrected based on Go reference
 PARAMETER_NAMES = {
     # Common Parameters
@@ -132,6 +143,16 @@ PARAMETER_NAMES = {
     # Time and Control Parameters
     MQCACF_COMMAND_TIME: 'MQCACF_COMMAND_TIME',
     MQIACF_SEQUENCE_NUMBER: 'MQIACF_SEQUENCE_NUMBER',
+    
+    # Queue Status Parameters
+    MQCACF_LAST_GET_DATE: 'MQCACF_LAST_GET_DATE',
+    MQCACF_LAST_GET_TIME: 'MQCACF_LAST_GET_TIME',
+    MQCACF_LAST_PUT_DATE: 'MQCACF_LAST_PUT_DATE',
+    MQCACF_LAST_PUT_TIME: 'MQCACF_LAST_PUT_TIME',
+    MQCACF_APPL_TAG: 'MQCACF_APPL_TAG',
+    MQCACF_USER_IDENTIFIER: 'MQCACF_USER_IDENTIFIER',
+    MQCACH_CONNECTION_NAME: 'MQCACH_CONNECTION_NAME',
+    MQCACH_CHANNEL_NAME: 'MQCACH_CHANNEL_NAME',
     
     # Additional commonly seen parameters
     2001: 'MQCA_Q_NAME_ALT',

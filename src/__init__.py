@@ -5,7 +5,7 @@ This package provides functionality to read IBM MQ statistics and accounting dat
 identify queue readers and writers, and output structured data with timestamps
 suitable for time series databases.
 
-Author: GitHub Copilot
+Author: Atul Kumar
 Date: November 2025
 """
 

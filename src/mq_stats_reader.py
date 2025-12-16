@@ -5,7 +5,7 @@ This program reads IBM MQ statistics and accounting data, identifies readers and
 resets statistics after reading, and outputs data in JSON format with timestamps.
 Designed for insertion into time series databases for historical tracking.
 
-Author: GitHub Copilot
+Author: Atul Kumar
 Date: November 2025
 """
 
